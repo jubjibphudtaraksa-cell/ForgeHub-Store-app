@@ -1,0 +1,38 @@
+name: Sign APK
+
+on:
+  workflow_dispatch:
+    inputs:
+      apk_path:
+        description: "path ของไฟล์ APK ใน repo"
+        required: true
+        default: "input.apk"
+
+jobs:
+  sign:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Decode keystore
+        run: echo "${{ secrets.KEYSTORE_BASE64 }}" | base64 -d > "$RUNNER_TEMP/ks.jks"
+
+      - name: Align and sign
+        env:
+          KS_PASS: ${{ secrets.KEYSTORE_PASSWORD }}
+        run: |
+          BT=$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -1)
+          TOOLS="$ANDROID_HOME/build-tools/$BT"
+          "$TOOLS/zipalign" -p -f 4 "${{ inputs.apk_path }}" aligned.apk
+          "$TOOLS/apksigner" sign \
+            --ks "$RUNNER_TEMP/ks.jks" \
+            --ks-key-alias forgehub \
+            --ks-pass env:KS_PASS \
+            --key-pass env:KS_PASS \
+            --out signed.apk aligned.apk
+          "$TOOLS/apksigner" verify signed.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: signed-apk
+          path: signed.apk
