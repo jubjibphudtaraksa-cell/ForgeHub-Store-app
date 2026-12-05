@@ -4,18 +4,26 @@ import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.Intent
+import android.content.res.ColorStateList
 import android.graphics.Color
+import android.graphics.Outline
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
+import android.view.Gravity
+import android.view.View
+import android.view.ViewOutlineProvider
 import android.webkit.JavascriptInterface
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
+import android.widget.ImageView
+import android.widget.LinearLayout
 import android.widget.ProgressBar
+import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
@@ -32,8 +40,13 @@ private const val STORE_HOST = "forgehub-store.lovable.app"
 
 class MainActivity : AppCompatActivity() {
     private lateinit var web: WebView
-    private lateinit var bar: ProgressBar
+    private lateinit var overlay: LinearLayout
+    private lateinit var dlName: TextView
+    private lateinit var dlPercent: TextView
+    private lateinit var dlSize: TextView
+    private lateinit var dlBar: ProgressBar
     private var filePathCallback: ValueCallback<Array<Uri>>? = null
+    @Volatile private var cancelled = false
 
     private val fileChooser = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
@@ -45,16 +58,78 @@ class MainActivity : AppCompatActivity() {
         filePathCallback = null
     }
 
+    private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
+
+    private fun label(text: String, size: Float, color: String, bold: Boolean = false) =
+        TextView(this).apply {
+            this.text = text
+            textSize = size
+            setTextColor(Color.parseColor(color))
+            gravity = Gravity.CENTER
+            if (bold) setTypeface(typeface, android.graphics.Typeface.BOLD)
+        }
+
+    private fun buildOverlay(): LinearLayout {
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setBackgroundColor(Color.parseColor("#0A0F24"))
+            setPadding(dp(32), dp(32), dp(32), dp(32))
+            visibility = View.GONE
+            isClickable = true
+        }
+        val logo = ImageView(this).apply {
+            setImageResource(R.drawable.ic_launcher)
+            scaleType = ImageView.ScaleType.CENTER_CROP
+            outlineProvider = object : ViewOutlineProvider() {
+                override fun getOutline(v: View, o: Outline) {
+                    o.setRoundRect(0, 0, v.width, v.height, dp(28).toFloat())
+                }
+            }
+            clipToOutline = true
+        }
+        box.addView(logo, LinearLayout.LayoutParams(dp(120), dp(120)))
+
+        box.addView(label("กำลังดาวน์โหลด", 14f, "#8FA3D1").apply { setPadding(0, dp(28), 0, dp(4)) })
+        dlName = label("", 20f, "#FFFFFF", true)
+        box.addView(dlName)
+
+        dlBar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+            max = 100
+            progressTintList = ColorStateList.valueOf(Color.parseColor("#38BDF8"))
+            progressBackgroundTintList = ColorStateList.valueOf(Color.parseColor("#26FFFFFF"))
+            indeterminateTintList = ColorStateList.valueOf(Color.parseColor("#38BDF8"))
+        }
+        box.addView(dlBar, LinearLayout.LayoutParams(-1, dp(8)).apply { topMargin = dp(28) })
+
+        dlPercent = label("0%", 28f, "#FFFFFF", true).apply { setPadding(0, dp(16), 0, 0) }
+        box.addView(dlPercent)
+        dlSize = label("", 13f, "#8FA3D1")
+        box.addView(dlSize)
+
+        val cancel = label("ยกเลิก", 15f, "#38BDF8", true).apply {
+            setPadding(dp(24), dp(14), dp(24), dp(14))
+            setOnClickListener { cancelDownload() }
+        }
+        box.addView(cancel, LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(32) })
+        return box
+    }
+
+    private fun cancelDownload() {
+        cancelled = true
+        overlay.visibility = View.GONE
+    }
+
+    private fun mb(b: Long) = String.format("%.1f MB", b / 1048576.0)
+
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val root = FrameLayout(this)
         web = WebView(this)
-        bar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
-            max = 100; visibility = android.view.View.GONE
-        }
+        overlay = buildOverlay()
         root.addView(web, FrameLayout.LayoutParams(-1, -1))
-        root.addView(bar, FrameLayout.LayoutParams(-1, 12))
+        root.addView(overlay, FrameLayout.LayoutParams(-1, -1))
         setContentView(root)
 
         val barColor = Color.parseColor("#2563EB")
@@ -97,7 +172,11 @@ class MainActivity : AppCompatActivity() {
         }
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
-                if (web.canGoBack()) web.goBack() else finish()
+                when {
+                    overlay.visibility == View.VISIBLE -> cancelDownload()
+                    web.canGoBack() -> web.goBack()
+                    else -> finish()
+                }
             }
         })
 
@@ -155,28 +234,50 @@ class MainActivity : AppCompatActivity() {
         val dir = File(cacheDir, "apk").apply { mkdirs(); listFiles()?.forEach { it.delete() } }
         val safe = fileName.replace(Regex("[^A-Za-z0-9._-]"), "_").ifBlank { "app.apk" }
         val out = File(dir, if (safe.endsWith(".apk")) safe else "$safe.apk")
-        bar.progress = 0; bar.visibility = android.view.View.VISIBLE
-        Toast.makeText(this, "กำลังโหลด $appName…", Toast.LENGTH_SHORT).show()
+
+        cancelled = false
+        dlName.text = appName
+        dlPercent.text = "0%"
+        dlSize.text = "กำลังเชื่อมต่อ…"
+        dlBar.isIndeterminate = true
+        overlay.visibility = View.VISIBLE
 
         thread {
             try {
                 val c = URL(url).openConnection() as HttpURLConnection
                 c.connectTimeout = 15000; c.readTimeout = 30000
                 val total = c.contentLengthLong
+                runOnUiThread { dlBar.isIndeterminate = total <= 0 }
                 c.inputStream.use { i ->
                     out.outputStream().use { o ->
                         val buf = ByteArray(64 * 1024); var done = 0L; var n: Int
                         while (i.read(buf).also { n = it } > 0) {
+                            if (cancelled) { out.delete(); return@thread }
                             o.write(buf, 0, n); done += n
-                            if (total > 0) runOnUiThread { bar.progress = (done * 100 / total).toInt() }
+                            runOnUiThread {
+                                if (total > 0) {
+                                    val p = (done * 100 / total).toInt()
+                                    dlBar.progress = p
+                                    dlPercent.text = "$p%"
+                                    dlSize.text = "${mb(done)} / ${mb(total)}"
+                                } else {
+                                    dlSize.text = mb(done)
+                                }
+                            }
                         }
                     }
                 }
-                runOnUiThread { bar.visibility = android.view.View.GONE; launchInstaller(out) }
+                runOnUiThread {
+                    dlPercent.text = "100%"
+                    dlSize.text = "กำลังเปิดตัวติดตั้ง…"
+                    dlBar.progress = 100
+                    overlay.visibility = View.GONE
+                    launchInstaller(out)
+                }
             } catch (e: Exception) {
                 runOnUiThread {
-                    bar.visibility = android.view.View.GONE
-                    Toast.makeText(this, "โหลดไม่สำเร็จ: ${e.message}", Toast.LENGTH_LONG).show()
+                    overlay.visibility = View.GONE
+                    if (!cancelled) Toast.makeText(this, "โหลดไม่สำเร็จ: ${e.message}", Toast.LENGTH_LONG).show()
                 }
             }
         }
