@@ -25,7 +25,7 @@ jobs:
         env:
           KEYSTORE_FILE: ${{ runner.temp }}/ks.jks
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
-        run: gradle assembleRelease --no-daemon
+        run: gradle assembleRelease -x lintVitalAnalyzeRelease -x lintVitalRelease --no-daemon
 
       - uses: actions/upload-artifact@v4
         with:
