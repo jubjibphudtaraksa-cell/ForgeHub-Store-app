@@ -1,9 +1,9 @@
 package app.forgehub.store
 
-import android.Manifest
 import android.annotation.SuppressLint
 import android.app.AlertDialog
 import android.content.Intent
+import android.graphics.Color
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -12,12 +12,13 @@ import android.webkit.JavascriptInterface
 import android.webkit.WebChromeClient
 import android.webkit.WebView
 import android.webkit.WebViewClient
-import android.widget.ProgressBar
 import android.widget.FrameLayout
+import android.widget.ProgressBar
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.FileProvider
+import androidx.core.view.WindowInsetsControllerCompat
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
@@ -29,7 +30,6 @@ private const val STORE_HOST = "forgehub-store.lovable.app"
 class MainActivity : AppCompatActivity() {
     private lateinit var web: WebView
     private lateinit var bar: ProgressBar
-    private var pendingFile: File? = null
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -43,6 +43,14 @@ class MainActivity : AppCompatActivity() {
         root.addView(bar, FrameLayout.LayoutParams(-1, 12))
         setContentView(root)
 
+        val barColor = Color.parseColor("#2563EB")
+        window.statusBarColor = barColor
+        window.navigationBarColor = barColor
+        WindowInsetsControllerCompat(window, root).apply {
+            isAppearanceLightStatusBars = false
+            isAppearanceLightNavigationBars = false
+        }
+
         web.settings.javaScriptEnabled = true
         web.settings.domStorageEnabled = true
         web.addJavascriptInterface(Bridge(), "ForgeHubAndroid")
@@ -50,7 +58,6 @@ class MainActivity : AppCompatActivity() {
         web.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(v: WebView, r: android.webkit.WebResourceRequest): Boolean {
                 val u = r.url
-                // Keep the store inside the app; send everything else (e.g. Google login) to the external browser
                 if (u.host == STORE_HOST) return false
                 startActivity(Intent(Intent.ACTION_VIEW, u))
                 return true
@@ -61,7 +68,26 @@ class MainActivity : AppCompatActivity() {
                 if (web.canGoBack()) web.goBack() else finish()
             }
         })
-        if (savedInstanceState == null) web.loadUrl(STORE_URL) else web.restoreState(savedInstanceState)
+
+        val deep = intent?.data
+        if (deep != null && deep.scheme == "forgehub") {
+            handleDeepLink(deep)
+        } else if (savedInstanceState == null) {
+            web.loadUrl(STORE_URL)
+        } else {
+            web.restoreState(savedInstanceState)
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        val deep = intent.data
+        if (deep != null && deep.scheme == "forgehub") handleDeepLink(deep)
+    }
+
+    private fun handleDeepLink(uri: Uri) {
+        val frag = uri.encodedFragment ?: return
+        web.loadUrl("$STORE_URL/app-login#$frag")
     }
 
     override fun onSaveInstanceState(out: Bundle) { super.onSaveInstanceState(out); web.saveState(out) }
@@ -70,6 +96,14 @@ class MainActivity : AppCompatActivity() {
         @JavascriptInterface
         fun install(url: String, fileName: String, appName: String) {
             runOnUiThread { startInstall(url, fileName, appName) }
+        }
+
+        @JavascriptInterface
+        fun openExternal(url: String) {
+            val u = Uri.parse(url)
+            if (u.scheme == "https" && u.host == STORE_HOST) {
+                runOnUiThread { startActivity(Intent(Intent.ACTION_VIEW, u)) }
+            }
         }
     }
 
