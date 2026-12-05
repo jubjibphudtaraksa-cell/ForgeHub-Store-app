@@ -1,6 +1,7 @@
 
 package app.forgehub.store
 
+import androidx.core.view.WindowInsetsCompat
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.AlertDialog
@@ -234,15 +235,11 @@ class MainActivity : AppCompatActivity() {
 
         setContentView(root)
 
-        val barColor = Color.parseColor("#2563EB")
-
-        window.statusBarColor = barColor
-        window.navigationBarColor = barColor
-
         WindowInsetsControllerCompat(window, root).apply {
-            isAppearanceLightStatusBars = false
-            isAppearanceLightNavigationBars = false
-        }
+        hide(WindowInsetsCompat.Type.systemBars())
+        systemBarsBehavior =
+        WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+}
 
         web.settings.javaScriptEnabled = true
         web.settings.domStorageEnabled = true
