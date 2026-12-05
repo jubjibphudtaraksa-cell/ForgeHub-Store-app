@@ -1,6 +1,8 @@
 
 package app.forgehub.store
 
+import androidx.core.view.WindowCompat
+import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import android.annotation.SuppressLint
 import android.app.Activity
@@ -235,10 +237,24 @@ class MainActivity : AppCompatActivity() {
 
         setContentView(root)
 
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+
+        window.statusBarColor = Color.TRANSPARENT
+        window.navigationBarColor = Color.BLACK
+
         WindowInsetsControllerCompat(window, root).apply {
-        hide(WindowInsetsCompat.Type.systemBars())
-        systemBarsBehavior =
-        WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        show(WindowInsetsCompat.Type.systemBars())
+        isAppearanceLightStatusBars = false
+        isAppearanceLightNavigationBars = false
+        }
+
+ViewCompat.setOnApplyWindowInsetsListener(root) { view, insets ->
+    val bottom = insets.getInsets(
+        WindowInsetsCompat.Type.navigationBars()
+    ).bottom
+
+    view.setPadding(0, 0, 0, bottom)
+    insets
 }
 
         web.settings.javaScriptEnabled = true
