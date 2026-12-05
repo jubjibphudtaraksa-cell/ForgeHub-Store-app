@@ -98,7 +98,6 @@ class MainActivity : AppCompatActivity() {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
 
-            // Gradient background
             background = android.graphics.drawable.GradientDrawable(
                 android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,
                 intArrayOf(
@@ -237,26 +236,33 @@ class MainActivity : AppCompatActivity() {
 
         setContentView(root)
 
+        // System Bars
         WindowCompat.setDecorFitsSystemWindows(window, false)
 
         window.statusBarColor = Color.TRANSPARENT
         window.navigationBarColor = Color.BLACK
 
         WindowInsetsControllerCompat(window, root).apply {
-        show(WindowInsetsCompat.Type.systemBars())
-        isAppearanceLightStatusBars = false
-        isAppearanceLightNavigationBars = false
+            show(WindowInsetsCompat.Type.systemBars())
+            isAppearanceLightStatusBars = false
+            isAppearanceLightNavigationBars = false
         }
 
-ViewCompat.setOnApplyWindowInsetsListener(root) { view, insets ->
-    val bottom = insets.getInsets(
-        WindowInsetsCompat.Type.navigationBars()
-    ).bottom
+        // Navigation Bar Insets
+        ViewCompat.setOnApplyWindowInsetsListener(root) { view, insets ->
 
-    view.setPadding(0, 0, 0, bottom)
-    insets
-}
+            val bottom = insets.getInsets(
+                WindowInsetsCompat.Type.navigationBars()
+            ).bottom
 
+            view.setPadding(0, 0, 0, bottom)
+
+            insets
+        }
+
+        ViewCompat.requestApplyInsets(root)
+
+        // WebView Settings
         web.settings.javaScriptEnabled = true
         web.settings.domStorageEnabled = true
         web.settings.allowContentAccess = true
@@ -315,6 +321,7 @@ ViewCompat.setOnApplyWindowInsetsListener(root) { view, insets ->
             }
         }
 
+        // Back Button
         onBackPressedDispatcher.addCallback(
             this,
             object : OnBackPressedCallback(true) {
@@ -334,6 +341,7 @@ ViewCompat.setOnApplyWindowInsetsListener(root) { view, insets ->
             }
         )
 
+        // Deep Link
         val deep = intent?.data
 
         if (deep != null && deep.scheme == "forgehub") {
