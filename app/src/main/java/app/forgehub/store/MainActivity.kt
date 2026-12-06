@@ -1,4 +1,3 @@
-
 package app.forgehub.store
 
 import androidx.core.view.WindowCompat
@@ -46,12 +45,16 @@ class MainActivity : AppCompatActivity() {
 
     private lateinit var web: WebView
     private lateinit var overlay: LinearLayout
+    private lateinit var offline: LinearLayout
+    private lateinit var retryBtn: TextView
     private lateinit var dlName: TextView
     private lateinit var dlPercent: TextView
     private lateinit var dlSize: TextView
     private lateinit var dlBar: ProgressBar
 
     private var filePathCallback: ValueCallback<Array<Uri>>? = null
+    private var hadError = false
+    private var failedUrl: String? = null
 
     @Volatile
     private var cancelled = false
@@ -92,48 +95,100 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun buildOverlay(): LinearLayout {
+    private fun roundedLogo(sizeDp: Int, radiusDp: Int) = ImageView(this).apply {
+        setImageResource(R.drawable.ic_launcher)
+        scaleType = ImageView.ScaleType.CENTER_CROP
+
+        outlineProvider = object : ViewOutlineProvider() {
+            override fun getOutline(v: View, o: Outline) {
+                o.setRoundRect(0, 0, v.width, v.height, dp(radiusDp).toFloat())
+            }
+        }
+
+        clipToOutline = true
+        layoutParams = LinearLayout.LayoutParams(dp(sizeDp), dp(sizeDp))
+    }
+
+    private fun blueBackground() = android.graphics.drawable.GradientDrawable(
+        android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,
+        intArrayOf(
+            Color.parseColor("#2563EB"),
+            Color.parseColor("#1E3A8A")
+        )
+    )
+
+    private fun buildOffline(): LinearLayout {
 
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
-
-            background = android.graphics.drawable.GradientDrawable(
-                android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,
-                intArrayOf(
-                    Color.parseColor("#2563EB"),
-                    Color.parseColor("#1E3A8A")
-                )
-            )
-
+            background = blueBackground()
             setPadding(dp(32), dp(32), dp(32), dp(32))
             visibility = View.GONE
             isClickable = true
         }
 
-        val logo = ImageView(this).apply {
-            setImageResource(R.drawable.ic_launcher)
-            scaleType = ImageView.ScaleType.CENTER_CROP
+        box.addView(roundedLogo(96, 24))
 
-            outlineProvider = object : ViewOutlineProvider() {
-                override fun getOutline(v: View, o: Outline) {
-                    o.setRoundRect(
-                        0,
-                        0,
-                        v.width,
-                        v.height,
-                        dp(28).toFloat()
-                    )
-                }
+        box.addView(
+            label("ไม่มีสัญญาณอินเทอร์เน็ต", 20f, "#FFFFFF", true).apply {
+                setPadding(0, dp(28), 0, dp(8))
             }
+        )
 
-            clipToOutline = true
+        box.addView(
+            label(
+                "ตรวจสอบ Wi-Fi หรืออินเทอร์เน็ตมือถือ\nแล้วลองอีกครั้ง",
+                14f,
+                "#DBEAFE"
+            )
+        )
+
+        retryBtn = label("ลองใหม่", 16f, "#2563EB", true).apply {
+            setPadding(dp(40), dp(14), dp(40), dp(14))
+            background = android.graphics.drawable.GradientDrawable().apply {
+                setColor(Color.WHITE)
+                cornerRadius = dp(28).toFloat()
+            }
+            setOnClickListener {
+                text = "กำลังลองใหม่…"
+                isEnabled = false
+                web.loadUrl(failedUrl ?: STORE_URL)
+            }
         }
 
         box.addView(
-            logo,
-            LinearLayout.LayoutParams(dp(120), dp(120))
+            retryBtn,
+            LinearLayout.LayoutParams(-2, -2).apply {
+                topMargin = dp(32)
+            }
         )
+
+        return box
+    }
+
+    private fun showOffline() {
+        retryBtn.text = "ลองใหม่"
+        retryBtn.isEnabled = true
+        offline.visibility = View.VISIBLE
+    }
+
+    private fun hideOffline() {
+        offline.visibility = View.GONE
+    }
+
+    private fun buildOverlay(): LinearLayout {
+
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            background = blueBackground()
+            setPadding(dp(32), dp(32), dp(32), dp(32))
+            visibility = View.GONE
+            isClickable = true
+        }
+
+        box.addView(roundedLogo(120, 28))
 
         box.addView(
             label("กำลังดาวน์โหลด", 14f, "#DBEAFE").apply {
@@ -222,10 +277,16 @@ class MainActivity : AppCompatActivity() {
         val root = FrameLayout(this)
 
         web = WebView(this)
+        offline = buildOffline()
         overlay = buildOverlay()
 
         root.addView(
             web,
+            FrameLayout.LayoutParams(-1, -1)
+        )
+
+        root.addView(
+            offline,
             FrameLayout.LayoutParams(-1, -1)
         )
 
@@ -319,6 +380,37 @@ class MainActivity : AppCompatActivity() {
 
                 return true
             }
+
+            override fun onPageStarted(
+                view: WebView?,
+                url: String?,
+                favicon: android.graphics.Bitmap?
+            ) {
+                super.onPageStarted(view, url, favicon)
+                hadError = false
+            }
+
+            override fun onReceivedError(
+                view: WebView?,
+                request: android.webkit.WebResourceRequest?,
+                error: android.webkit.WebResourceError?
+            ) {
+                super.onReceivedError(view, request, error)
+
+                if (request?.isForMainFrame == true) {
+                    hadError = true
+                    failedUrl = request.url.toString()
+                    showOffline()
+                }
+            }
+
+            override fun onPageFinished(view: WebView?, url: String?) {
+                super.onPageFinished(view, url)
+
+                if (!hadError) {
+                    hideOffline()
+                }
+            }
         }
 
         // Back Button
@@ -330,6 +422,9 @@ class MainActivity : AppCompatActivity() {
                     when {
                         overlay.visibility == View.VISIBLE ->
                             cancelDownload()
+
+                        offline.visibility == View.VISIBLE ->
+                            finish()
 
                         web.canGoBack() ->
                             web.goBack()
