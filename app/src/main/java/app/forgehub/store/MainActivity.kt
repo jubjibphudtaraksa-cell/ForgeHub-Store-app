@@ -18,6 +18,7 @@ import android.view.Gravity
 import android.view.View
 import android.view.ViewOutlineProvider
 import android.webkit.JavascriptInterface
+import android.webkit.URLUtil
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebView
@@ -47,17 +48,24 @@ class MainActivity : AppCompatActivity() {
     private lateinit var overlay: LinearLayout
     private lateinit var offline: LinearLayout
     private lateinit var retryBtn: TextView
+    private lateinit var dlTitle: TextView
     private lateinit var dlName: TextView
     private lateinit var dlPercent: TextView
     private lateinit var dlSize: TextView
     private lateinit var dlBar: ProgressBar
+    private lateinit var installBtn: TextView
+    private lateinit var closeBtn: TextView
 
     private var filePathCallback: ValueCallback<Array<Uri>>? = null
     private var hadError = false
     private var failedUrl: String? = null
+    private var lastApk: File? = null
 
     @Volatile
     private var cancelled = false
+
+    @Volatile
+    private var downloading = false
 
     private val fileChooser = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
@@ -117,6 +125,15 @@ class MainActivity : AppCompatActivity() {
         )
     )
 
+    private fun whitePill(text: String) =
+        label(text, 16f, "#2563EB", true).apply {
+            setPadding(dp(48), dp(14), dp(48), dp(14))
+            background = android.graphics.drawable.GradientDrawable().apply {
+                setColor(Color.WHITE)
+                cornerRadius = dp(28).toFloat()
+            }
+        }
+
     private fun buildOffline(): LinearLayout {
 
         val box = LinearLayout(this).apply {
@@ -144,12 +161,7 @@ class MainActivity : AppCompatActivity() {
             )
         )
 
-        retryBtn = label("ลองใหม่", 16f, "#2563EB", true).apply {
-            setPadding(dp(40), dp(14), dp(40), dp(14))
-            background = android.graphics.drawable.GradientDrawable().apply {
-                setColor(Color.WHITE)
-                cornerRadius = dp(28).toFloat()
-            }
+        retryBtn = whitePill("ลองใหม่").apply {
             setOnClickListener {
                 text = "กำลังลองใหม่…"
                 isEnabled = false
@@ -190,11 +202,10 @@ class MainActivity : AppCompatActivity() {
 
         box.addView(roundedLogo(120, 28))
 
-        box.addView(
-            label("กำลังดาวน์โหลด", 14f, "#DBEAFE").apply {
-                setPadding(0, dp(28), 0, dp(4))
-            }
-        )
+        dlTitle = label("กำลังดาวน์โหลด", 14f, "#DBEAFE").apply {
+            setPadding(0, dp(28), 0, dp(4))
+        }
+        box.addView(dlTitle)
 
         dlName = label("", 20f, "#FFFFFF", true)
         box.addView(dlName)
@@ -240,7 +251,19 @@ class MainActivity : AppCompatActivity() {
         dlSize = label("", 13f, "#DBEAFE")
         box.addView(dlSize)
 
-        val cancel = label(
+        installBtn = whitePill("ติดตั้ง").apply {
+            visibility = View.GONE
+            setOnClickListener { requestInstall() }
+        }
+
+        box.addView(
+            installBtn,
+            LinearLayout.LayoutParams(-2, -2).apply {
+                topMargin = dp(28)
+            }
+        )
+
+        closeBtn = label(
             "ยกเลิก",
             15f,
             "#FFFFFF",
@@ -253,9 +276,9 @@ class MainActivity : AppCompatActivity() {
         }
 
         box.addView(
-            cancel,
+            closeBtn,
             LinearLayout.LayoutParams(-2, -2).apply {
-                topMargin = dp(32)
+                topMargin = dp(20)
             }
         )
 
@@ -263,12 +286,25 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun cancelDownload() {
-        cancelled = true
+        if (downloading) cancelled = true
         overlay.visibility = View.GONE
     }
 
     private fun mb(b: Long) =
         String.format("%.1f MB", b / 1048576.0)
+
+    private fun nameFromUrl(url: String): String {
+        val seg = Uri.parse(url).lastPathSegment ?: return "app.apk"
+        return if (seg.contains('.')) seg else "app.apk"
+    }
+
+    private fun isDownloadUrl(u: Uri): Boolean {
+        if (u.scheme != "https") return false
+        val path = u.path ?: ""
+        val host = u.host ?: ""
+        return path.endsWith(".apk", true) ||
+            (host.endsWith("supabase.co") && path.contains("/storage/"))
+    }
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -333,6 +369,14 @@ class MainActivity : AppCompatActivity() {
             "ForgeHubAndroid"
         )
 
+        // ดักการดาวน์โหลดทุกแบบ แล้วโหลดในแอปแทน
+        web.setDownloadListener { url, _, contentDisposition, mimetype, _ ->
+            if (url.startsWith("https://")) {
+                val fileName = URLUtil.guessFileName(url, contentDisposition, mimetype)
+                startInstall(url, fileName, fileName.removeSuffix(".apk"))
+            }
+        }
+
         web.webChromeClient = object : WebChromeClient() {
 
             override fun onShowFileChooser(
@@ -372,6 +416,13 @@ class MainActivity : AppCompatActivity() {
 
                 if (u.host == STORE_HOST) {
                     return false
+                }
+
+                // ลิงก์ไฟล์ APK: โหลดในแอป ไม่เด้งออกเบราว์เซอร์
+                if (isDownloadUrl(u)) {
+                    val name = nameFromUrl(u.toString())
+                    startInstall(u.toString(), name, name.removeSuffix(".apk"))
+                    return true
                 }
 
                 startActivity(
@@ -514,34 +565,17 @@ class MainActivity : AppCompatActivity() {
             return
         }
 
-        if (
-            Build.VERSION.SDK_INT >= 26 &&
-            !packageManager.canRequestPackageInstalls()
-        ) {
-
-            AlertDialog.Builder(this)
-                .setTitle("อนุญาตการติดตั้ง")
-                .setMessage(
-                    "ต้องอนุญาตให้ ForgeHub ติดตั้งแอป (ทำครั้งเดียว) แล้วกดดาวน์โหลดอีกครั้ง"
-                )
-                .setPositiveButton("ไปตั้งค่า") { _, _ ->
-                    startActivity(
-                        Intent(
-                            Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
-                            Uri.parse("package:$packageName")
-                        )
-                    )
-                }
-                .setNegativeButton("ยกเลิก", null)
-                .show()
-
+        if (downloading) {
+            Toast.makeText(
+                this,
+                "กำลังดาวน์โหลดอยู่",
+                Toast.LENGTH_SHORT
+            ).show()
             return
         }
 
-        val dir = File(cacheDir, "apk").apply {
-            mkdirs()
-            listFiles()?.forEach { it.delete() }
-        }
+        // เก็บไฟล์ไว้ในที่เก็บของแอป
+        val dir = File(filesDir, "apks").apply { mkdirs() }
 
         val safe = fileName
             .replace(Regex("[^A-Za-z0-9._-]"), "_")
@@ -552,12 +586,20 @@ class MainActivity : AppCompatActivity() {
             if (safe.endsWith(".apk")) safe else "$safe.apk"
         )
 
-        cancelled = false
+        out.delete()
 
+        cancelled = false
+        downloading = true
+        lastApk = null
+
+        dlTitle.text = "กำลังดาวน์โหลด"
         dlName.text = appName
         dlPercent.text = "0%"
         dlSize.text = "กำลังเชื่อมต่อ…"
         dlBar.isIndeterminate = true
+        dlBar.progress = 0
+        installBtn.visibility = View.GONE
+        closeBtn.text = "ยกเลิก"
 
         overlay.visibility = View.VISIBLE
 
@@ -640,14 +682,15 @@ class MainActivity : AppCompatActivity() {
                 }
 
                 runOnUiThread {
+                    lastApk = out
 
-                    dlPercent.text = "100%"
-                    dlSize.text = "กำลังเปิดตัวติดตั้ง…"
+                    dlTitle.text = "ดาวน์โหลดเสร็จแล้ว"
+                    dlBar.isIndeterminate = false
                     dlBar.progress = 100
-
-                    overlay.visibility = View.GONE
-
-                    launchInstaller(out)
+                    dlPercent.text = "100%"
+                    dlSize.text = "บันทึกไว้ในแอปแล้ว (${mb(out.length())})"
+                    installBtn.visibility = View.VISIBLE
+                    closeBtn.text = "ปิด"
                 }
 
             } catch (e: Exception) {
@@ -668,9 +711,41 @@ class MainActivity : AppCompatActivity() {
                 }
 
             } finally {
+                downloading = false
                 connection?.disconnect()
             }
         }
+    }
+
+    private fun requestInstall() {
+
+        val file = lastApk ?: return
+
+        if (
+            Build.VERSION.SDK_INT >= 26 &&
+            !packageManager.canRequestPackageInstalls()
+        ) {
+
+            AlertDialog.Builder(this)
+                .setTitle("อนุญาตการติดตั้ง")
+                .setMessage(
+                    "ต้องอนุญาตให้ ForgeHub ติดตั้งแอป (ทำครั้งเดียว) แล้วกดปุ่ม \"ติดตั้ง\" อีกครั้ง"
+                )
+                .setPositiveButton("ไปตั้งค่า") { _, _ ->
+                    startActivity(
+                        Intent(
+                            Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                            Uri.parse("package:$packageName")
+                        )
+                    )
+                }
+                .setNegativeButton("ยกเลิก", null)
+                .show()
+
+            return
+        }
+
+        launchInstaller(file)
     }
 
     private fun launchInstaller(file: File) {
